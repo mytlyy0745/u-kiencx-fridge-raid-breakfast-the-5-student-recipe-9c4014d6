@@ -3,7 +3,7 @@
 // not only white space), writes it byte-identical to $MAKEFUN_OUTPUT_DIR/entry.txt
 // (default /output/entry.txt), reads the output back and exits non-zero unless
 // the bytes match. Node 22, standard library only, deterministic.
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,18 +21,39 @@ try {
   process.exit(1);
 }
 
-if (text.length < 1 || text.length > MAX_CHARS) {
-  console.error(`entry.txt must be 1 to ${MAX_CHARS} characters, got ${text.length}`);
-  process.exit(1);
+// Improvement B: gate validation is a single named function, called up front
+// before any output path is resolved or any directory is created, so a bad
+// entry fails fast with a clear per-rule message and nothing is written.
+function validateGate(value: string): void {
+  if (value.length < 1) {
+    console.error("entry.txt is empty; the gate requires 1 to 1000 characters");
+    process.exit(1);
+  }
+  if (value.length > MAX_CHARS) {
+    console.error(
+      `entry.txt is ${value.length} characters; the gate allows at most ${MAX_CHARS}`,
+    );
+    process.exit(1);
+  }
+  if (value.trim().length === 0) {
+    console.error("entry.txt must not be only white space");
+    process.exit(1);
+  }
 }
-if (text.trim().length === 0) {
-  console.error("entry.txt must not be only white space");
-  process.exit(1);
-}
+validateGate(text);
 
 const outDir = process.env.MAKEFUN_OUTPUT_DIR || "/output/entry.txt";
 const outPath = resolve(outDir.endsWith("entry.txt") ? outDir : join(outDir, "entry.txt"));
-mkdirSync(dirname(outPath), { recursive: true });
+
+// Improvement A: create the output parent directory if missing, then verify it
+// actually exists and is a directory before writing — never assume mkdirSync
+// succeeded (e.g. a file may already occupy that path).
+const parentDir = dirname(outPath);
+mkdirSync(parentDir, { recursive: true });
+if (!existsSync(parentDir) || !statSync(parentDir).isDirectory()) {
+  console.error(`output parent directory is not a usable directory: ${parentDir}`);
+  process.exit(1);
+}
 writeFileSync(outPath, input);
 
 const back = readFileSync(outPath);
